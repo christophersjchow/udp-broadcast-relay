@@ -50,3 +50,44 @@ func TestWaitForReadableAcceptsNoDescriptors(t *testing.T) {
 		t.Errorf("waitForReadable() = %v, want no ready descriptors", got)
 	}
 }
+
+func TestWaitForReadableSupportsHighFileDescriptors(t *testing.T) {
+	const selectCapacity = 1024
+	var fillerDescriptors []int
+	t.Cleanup(func() {
+		for _, fileDescriptor := range fillerDescriptors {
+			_ = syscall.Close(fileDescriptor)
+		}
+	})
+	for {
+		fileDescriptor, err := syscall.Open("/dev/null", syscall.O_RDONLY, 0)
+		if err != nil {
+			t.Skipf("could not allocate a descriptor above select capacity: %v", err)
+		}
+		fillerDescriptors = append(fillerDescriptors, fileDescriptor)
+		if fileDescriptor > selectCapacity {
+			break
+		}
+	}
+
+	var pipe [2]int
+	if err := syscall.Pipe(pipe[:]); err != nil {
+		t.Fatalf("create high-descriptor pipe: %v", err)
+	}
+	t.Cleanup(func() { _ = syscall.Close(pipe[0]) })
+	t.Cleanup(func() { _ = syscall.Close(pipe[1]) })
+	if pipe[0] <= selectCapacity {
+		t.Fatalf("pipe read descriptor = %d, want > %d", pipe[0], selectCapacity)
+	}
+	if _, err := syscall.Write(pipe[1], []byte("ready")); err != nil {
+		t.Fatalf("write pipe: %v", err)
+	}
+
+	got, err := waitForReadable([]int{pipe[0]}, time.Second)
+	if err != nil {
+		t.Fatalf("waitForReadable() error = %v", err)
+	}
+	if !reflect.DeepEqual(got, []int{pipe[0]}) {
+		t.Errorf("waitForReadable() = %v, want [%d]", got, pipe[0])
+	}
+}
