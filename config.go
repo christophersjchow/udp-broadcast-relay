@@ -93,10 +93,12 @@ func parseConfig(args []string) (config, error) {
 	portNumbers := make([]int, 0, len(ports))
 	seenPorts := make(map[int]bool, len(ports))
 	for _, value := range ports {
-		port, err := strconv.Atoi(strings.TrimSpace(value))
+		portValue := strings.TrimSpace(value)
+		parsedPort, err := strconv.ParseInt(portValue, 0, strconv.IntSize)
 		if err != nil {
 			return cfg, fmt.Errorf("UDP port %q must be an integer: %w", value, err)
 		}
+		port := int(parsedPort)
 		if port < 1 || port > 65535 {
 			return cfg, fmt.Errorf("UDP port must be between 1 and 65535")
 		}
@@ -175,16 +177,28 @@ func parseEnvironment(environment map[string]string) (config, error) {
 	}
 
 	args := []string{"--id", strconv.Itoa(relayID)}
+	appendDecimalPort := func(value string) error {
+		port, err := strconv.Atoi(strings.TrimSpace(value))
+		if err != nil {
+			return fmt.Errorf("UDP port %q must be an integer: %w", value, err)
+		}
+		args = append(args, "--port", strconv.Itoa(port))
+		return nil
+	}
 	if multiplePorts != "" {
 		for _, value := range strings.Split(multiplePorts, ",") {
 			value = strings.TrimSpace(value)
 			if value == "" {
 				return config{}, fmt.Errorf("BROADCAST_PORTS must be a comma-separated list of UDP ports")
 			}
-			args = append(args, "--port", value)
+			if err := appendDecimalPort(value); err != nil {
+				return config{}, err
+			}
 		}
 	} else {
-		args = append(args, "--port", singlePort)
+		if err := appendDecimalPort(singlePort); err != nil {
+			return config{}, err
+		}
 	}
 	for _, name := range strings.Split(environment["INTERFACES"], ",") {
 		name = strings.TrimSpace(name)
