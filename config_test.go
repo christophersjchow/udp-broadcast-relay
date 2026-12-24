@@ -1,3 +1,4 @@
+/Users/chris/.zlogin:9: nice(5) failed: operation not permitted
 package main
 
 import (
@@ -200,12 +201,11 @@ func TestParseEnvironmentRejectsInvalidConfiguration(t *testing.T) {
 	}
 }
 
-
 func TestParseEnvironmentSupportsMultiplePorts(t *testing.T) {
 	got, err := parseEnvironment(map[string]string{
-		"RELAY_ID":       "2",
+		"RELAY_ID":        "2",
 		"BROADCAST_PORTS": "30050, 32410,32412,32413,32414",
-		"INTERFACES":     "eth0,eth0.100",
+		"INTERFACES":      "eth0,eth0.100",
 	})
 	if err != nil {
 		t.Fatalf("parseEnvironment() error = %v", err)
