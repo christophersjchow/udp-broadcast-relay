@@ -78,10 +78,10 @@ func runWithRuntime(ctx context.Context, cfg config, logger *slog.Logger, runtim
 		runtime.closeSenders(senders)
 	}()
 
-	refresh := func() {
+	refresh := func() bool {
 		states, ready := runtime.readInterfaceStates(cfg.interfaces)
 		if !shouldRefreshInterfaces(current, states, currentReady, ready, applied) {
-			return
+			return false
 		}
 		if !reflect.DeepEqual(states, current) || ready != currentReady || !applied {
 			logger.Info("interface state changed", "interfaces", states, "ready", ready)
@@ -102,7 +102,7 @@ func runWithRuntime(ctx context.Context, cfg config, logger *slog.Logger, runtim
 				closePortReceivers(runtime, newReceivers)
 				logger.Error("could not refresh receive socket", "error", err.Error(), "port", port, "interfaces", states)
 				current, currentReady, applied = states, ready, false
-				return
+				return false
 			}
 			newReceivers = append(newReceivers, portReceiver{port: port, fd: newReceiver})
 		}
@@ -112,7 +112,7 @@ func runWithRuntime(ctx context.Context, cfg config, logger *slog.Logger, runtim
 				closePortReceivers(runtime, newReceivers)
 				logger.Error("could not open raw sockets for ready interfaces", "error", openErr.Error(), "interfaces", states)
 				current, currentReady, applied = states, ready, false
-				return
+				return false
 			}
 			senders = newSenders
 		}
@@ -125,6 +125,7 @@ func runWithRuntime(ctx context.Context, cfg config, logger *slog.Logger, runtim
 		} else {
 			logger.Info("waiting for configured interfaces", "interfaces", states)
 		}
+		return true
 	}
 
 	logger.Info("starting UDP broadcast relay", "ports", configuredPorts(cfg), "interfaces", cfg.interfaces)
@@ -191,8 +192,7 @@ func runWithRuntime(ctx context.Context, cfg config, logger *slog.Logger, runtim
 				// A new ifindex on an incoming configured VLAN is the symptom that
 				// used to be discarded forever. Refresh immediately, then handle this
 				// datagram against the new interface snapshot.
-				refresh()
-				refreshed = true
+				refreshed = refresh()
 			}
 			if applied && currentReady {
 				receiverConfig := cfg
