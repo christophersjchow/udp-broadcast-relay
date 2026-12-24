@@ -22,6 +22,17 @@ func run(cfg config, logger *slog.Logger) error {
 	return runWithRuntime(ctx, cfg, logger, systemRelayRuntime())
 }
 
+type portReceiver struct {
+	port int
+	fd   int
+}
+
+func closePortReceivers(runtime relayRuntime, receivers []portReceiver) {
+	for _, receiver := range receivers {
+		_ = runtime.closeReceiver(receiver.fd)
+	}
+}
+
 type relayRuntime struct {
 	readInterfaceStates func([]string) ([]interfaceState, bool)
 	openReceiver        func(config, []interfaceState) (int, error)
@@ -49,17 +60,14 @@ func systemRelayRuntime() relayRuntime {
 }
 
 func runWithRuntime(ctx context.Context, cfg config, logger *slog.Logger, runtime relayRuntime) error {
-
-	receiver := -1
+	var receivers []portReceiver
 	var senders []sender
 	var current []interfaceState
 	currentReady := false
 	applied := false
 	nextPoll := time.Time{}
 	defer func() {
-		if receiver >= 0 {
-			_ = runtime.closeReceiver(receiver)
-		}
+		closePortReceivers(runtime, receivers)
 		runtime.closeSenders(senders)
 	}()
 
@@ -78,26 +86,32 @@ func runWithRuntime(ctx context.Context, cfg config, logger *slog.Logger, runtim
 		if !ready {
 			groups = nil
 		}
-		newReceiver, err := runtime.openReceiver(cfg, groups)
-		if err != nil {
-			logger.Error("could not refresh receive socket", "error", err.Error(), "interfaces", states)
-			current, currentReady, applied = states, ready, false
-			return
+		newReceivers := make([]portReceiver, 0, len(configuredPorts(cfg)))
+		for _, port := range configuredPorts(cfg) {
+			receiverConfig := cfg
+			receiverConfig.port = port
+			newReceiver, err := runtime.openReceiver(receiverConfig, groups)
+			if err != nil {
+				closePortReceivers(runtime, newReceivers)
+				logger.Error("could not refresh receive socket", "error", err.Error(), "port", port, "interfaces", states)
+				current, currentReady, applied = states, ready, false
+				return
+			}
+			newReceivers = append(newReceivers, portReceiver{port: port, fd: newReceiver})
 		}
 		if ready {
 			newSenders, openErr := runtime.openSenders(states)
 			if openErr != nil {
-				_ = runtime.closeReceiver(newReceiver)
+				closePortReceivers(runtime, newReceivers)
 				logger.Error("could not open raw sockets for ready interfaces", "error", openErr.Error(), "interfaces", states)
 				current, currentReady, applied = states, ready, false
 				return
 			}
 			senders = newSenders
 		}
-		if receiver >= 0 {
-			_ = runtime.closeReceiver(receiver)
-		}
-		receiver = newReceiver
+		oldReceivers := receivers
+		receivers = newReceivers
+		closePortReceivers(runtime, oldReceivers)
 		current, currentReady, applied = states, ready, true
 		if ready {
 			logger.Info("relay ready", "interfaces", states)
@@ -106,7 +120,7 @@ func runWithRuntime(ctx context.Context, cfg config, logger *slog.Logger, runtim
 		}
 	}
 
-	logger.Info("starting UDP broadcast relay", "port", cfg.port, "interfaces", cfg.interfaces)
+	logger.Info("starting UDP broadcast relay", "ports", configuredPorts(cfg), "interfaces", cfg.interfaces)
 	for {
 		select {
 		case <-ctx.Done():
@@ -117,31 +131,45 @@ func runWithRuntime(ctx context.Context, cfg config, logger *slog.Logger, runtim
 			refresh()
 			nextPoll = runtime.now().Add(defaultPollInterval)
 		}
-		if receiver < 0 {
+		if len(receivers) == 0 {
 			runtime.sleep(100 * time.Millisecond)
 			continue
 		}
 
-		packet, err := runtime.readPacket(receiver)
-		if err != nil {
-			if isReceiveTimeout(err) || errors.Is(err, errInvalidPacket) {
+		for _, receiver := range receivers {
+			select {
+			case <-ctx.Done():
+				return nil
+			default:
+			}
+			packet, err := runtime.readPacket(receiver.fd)
+			if err != nil {
+				if isReceiveTimeout(err) || errors.Is(err, errInvalidPacket) {
+					continue
+				}
+				logger.Error("receive failed", "error", err.Error(), "port", receiver.port)
+				runtime.sleep(100 * time.Millisecond)
+				break
+			}
+			if !applied || !currentReady {
 				continue
 			}
-			logger.Error("receive failed", "error", err.Error())
-			runtime.sleep(100 * time.Millisecond)
-			continue
-		}
-		if !applied || !currentReady {
-			continue
-		}
-		if _, found := managedInterface(current, packet.interfaceID); !found {
-			// A new ifindex on an incoming configured VLAN is the symptom that
-			// used to be discarded forever. Refresh immediately, then handle this
-			// datagram against the new interface snapshot.
-			refresh()
-		}
-		if applied && currentReady {
-			forward(logger, cfg, packet, current, senders, runtime.sendPacket)
+			refreshed := false
+			if _, found := managedInterface(current, packet.interfaceID); !found {
+				// A new ifindex on an incoming configured VLAN is the symptom that
+				// used to be discarded forever. Refresh immediately, then handle this
+				// datagram against the new interface snapshot.
+				refresh()
+				refreshed = true
+			}
+			if applied && currentReady {
+				receiverConfig := cfg
+				receiverConfig.port = receiver.port
+				forward(logger, receiverConfig, packet, current, senders, runtime.sendPacket)
+			}
+			if refreshed {
+				break
+			}
 		}
 	}
 }
