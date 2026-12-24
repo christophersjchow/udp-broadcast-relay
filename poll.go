@@ -4,89 +4,56 @@ package main
 
 import (
 	"fmt"
-	"reflect"
-	"syscall"
 	"time"
 )
+
+const pollReadableEvent = 0x0001
+
+type pollDescriptor struct {
+	fileDescriptor int32
+	events         int16
+	revents        int16
+}
 
 func waitForReadable(fileDescriptors []int, timeout time.Duration) ([]int, error) {
 	if len(fileDescriptors) == 0 {
 		return nil, nil
 	}
 
-	var readSet syscall.FdSet
-	maxFileDescriptor := -1
-	for _, fileDescriptor := range fileDescriptors {
-		if err := addFileDescriptor(&readSet, fileDescriptor); err != nil {
-			return nil, err
+	descriptors := make([]pollDescriptor, len(fileDescriptors))
+	for index, fileDescriptor := range fileDescriptors {
+		if fileDescriptor < 0 || int64(fileDescriptor) > int64(^uint32(0)>>1) {
+			return nil, fmt.Errorf("file descriptor %d is outside the supported range", fileDescriptor)
 		}
-		if fileDescriptor > maxFileDescriptor {
-			maxFileDescriptor = fileDescriptor
-		}
+		descriptors[index] = pollDescriptor{fileDescriptor: int32(fileDescriptor), events: pollReadableEvent}
 	}
 
-	selectTimeout := syscall.NsecToTimeval(timeout.Nanoseconds())
-	if err := selectReadable(maxFileDescriptor+1, &readSet, &selectTimeout); err != nil {
+	readyCount, err := pollFileDescriptors(descriptors, pollTimeoutMilliseconds(timeout))
+	if err != nil {
 		return nil, err
 	}
 
-	ready := make([]int, 0, len(fileDescriptors))
-	for _, fileDescriptor := range fileDescriptors {
-		if fileDescriptorIsSet(&readSet, fileDescriptor) {
-			ready = append(ready, fileDescriptor)
+	ready := make([]int, 0, readyCount)
+	for _, descriptor := range descriptors {
+		if descriptor.revents != 0 {
+			ready = append(ready, int(descriptor.fileDescriptor))
 		}
 	}
 	return ready, nil
 }
 
-func fileDescriptorBit(set *syscall.FdSet, fileDescriptor int) (reflect.Value, uint64, error) {
-	if fileDescriptor < 0 {
-		return reflect.Value{}, 0, fmt.Errorf("file descriptor must not be negative")
+func pollTimeoutMilliseconds(timeout time.Duration) int {
+	if timeout <= 0 {
+		return 0
 	}
 
-	words := reflect.ValueOf(set).Elem().FieldByName("Bits")
-	if !words.IsValid() || words.Kind() != reflect.Array {
-		return reflect.Value{}, 0, fmt.Errorf("unsupported file descriptor set")
+	milliseconds := timeout / time.Millisecond
+	if timeout%time.Millisecond != 0 {
+		milliseconds++
 	}
-	wordType := words.Type().Elem()
-	wordWidth := wordType.Bits()
-	wordIndex := fileDescriptor / wordWidth
-	if wordIndex >= words.Len() {
-		return reflect.Value{}, 0, fmt.Errorf("file descriptor %d exceeds select capacity", fileDescriptor)
+	const maximumPollTimeout = int64(1<<31 - 1)
+	if int64(milliseconds) > maximumPollTimeout {
+		return int(maximumPollTimeout)
 	}
-
-	return words.Index(wordIndex), uint64(1) << uint(fileDescriptor%wordWidth), nil
-}
-
-func addFileDescriptor(set *syscall.FdSet, fileDescriptor int) error {
-	word, mask, err := fileDescriptorBit(set, fileDescriptor)
-	if err != nil {
-		return err
-	}
-
-	switch word.Kind() {
-	case reflect.Int32, reflect.Int64:
-		word.SetInt(word.Int() | int64(mask))
-	case reflect.Uint32, reflect.Uint64:
-		word.SetUint(word.Uint() | mask)
-	default:
-		return fmt.Errorf("unsupported file descriptor set word type %s", word.Type())
-	}
-	return nil
-}
-
-func fileDescriptorIsSet(set *syscall.FdSet, fileDescriptor int) bool {
-	word, mask, err := fileDescriptorBit(set, fileDescriptor)
-	if err != nil {
-		return false
-	}
-
-	switch word.Kind() {
-	case reflect.Int32, reflect.Int64:
-		return uint64(word.Int())&mask != 0
-	case reflect.Uint32, reflect.Uint64:
-		return word.Uint()&mask != 0
-	default:
-		return false
-	}
+	return int(milliseconds)
 }
