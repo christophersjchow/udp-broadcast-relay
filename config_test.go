@@ -234,6 +234,31 @@ func TestParseConfigAcceptsRepeatedPortFlags(t *testing.T) {
 	}
 }
 
+func TestParseConfigPreservesBasePrefixedPortFlags(t *testing.T) {
+	got, err := parseConfig([]string{
+		"--id", "1", "--port", "010", "--port", "0x1f90",
+		"--dev", "eth0", "--dev", "eth0.100",
+	})
+	if err != nil {
+		t.Fatalf("parseConfig() error = %v", err)
+	}
+	if !reflect.DeepEqual(got.ports, []int{8, 8080}) || got.port != 8 {
+		t.Errorf("parsed ports = primary %d, all %v; want primary 8 and [8 8080]", got.port, got.ports)
+	}
+}
+
+func TestParseEnvironmentTreatsPortValuesAsDecimal(t *testing.T) {
+	got, err := parseEnvironment(map[string]string{
+		"RELAY_ID": "1", "BROADCAST_PORT": "010", "INTERFACES": "eth0,eth0.100",
+	})
+	if err != nil {
+		t.Fatalf("parseEnvironment() error = %v", err)
+	}
+	if got.port != 10 {
+		t.Errorf("parsed environment port = %d, want decimal 10", got.port)
+	}
+}
+
 func TestParseEnvironmentRejectsInvalidPortLists(t *testing.T) {
 	tests := []struct {
 		name        string
