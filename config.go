@@ -13,11 +13,12 @@ import (
 )
 
 const (
-	defaultPollInterval = time.Second
-	maxUDPPayload       = 65507
-	ipHeaderLength      = 20
-	udpHeaderLength     = 8
-	ttlIDOffset         = 64
+	defaultPollInterval  = time.Second
+	defaultReceiveTimeout = 100 * time.Millisecond
+	maxUDPPayload        = 65507
+	ipHeaderLength       = 20
+	udpHeaderLength      = 8
+	ttlIDOffset          = 64
 
 	// Linux IPv4 socket options and ancillary message types.
 	ipHeaderIncluded = 3
@@ -46,6 +47,7 @@ func (values *stringList) Set(value string) error {
 type config struct {
 	relayID        int
 	port           int
+	ports          []int
 	interfaces     []string
 	multicast      []netip.Addr
 	spoofSource    netip.Addr
@@ -53,14 +55,24 @@ type config struct {
 	debug          bool
 }
 
+func configuredPorts(cfg config) []int {
+	if len(cfg.ports) > 0 {
+		return cfg.ports
+	}
+	if cfg.port > 0 {
+		return []int{cfg.port}
+	}
+	return nil
+}
+
 func parseConfig(args []string) (config, error) {
 	var cfg config
-	var devices, groups stringList
+	var ports, devices, groups stringList
 	var spoof, target string
 	flags := flag.NewFlagSet("udp-broadcast-relay", flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
 	flags.IntVar(&cfg.relayID, "id", 0, "relay ID (1-99), used for loop prevention")
-	flags.IntVar(&cfg.port, "port", 0, "UDP port to relay")
+	flags.Var(&ports, "port", "UDP port to relay; may be repeated")
 	flags.Var(&devices, "dev", "interface to relay on; may be repeated")
 	flags.Var(&groups, "multicast", "IPv4 multicast group to join; may be repeated")
 	flags.StringVar(&spoof, "s", "", "override forwarded source address")
@@ -75,8 +87,24 @@ func parseConfig(args []string) (config, error) {
 	if cfg.relayID < 1 || cfg.relayID > 99 {
 		return cfg, fmt.Errorf("relay ID must be between 1 and 99")
 	}
-	if cfg.port < 1 || cfg.port > 65535 {
-		return cfg, fmt.Errorf("port must be between 1 and 65535")
+	if len(ports) == 0 {
+		return cfg, fmt.Errorf("at least one --port is required")
+	}
+	portNumbers := make([]int, 0, len(ports))
+	seenPorts := make(map[int]bool, len(ports))
+	for _, value := range ports {
+		port, err := strconv.Atoi(strings.TrimSpace(value))
+		if err != nil {
+			return cfg, fmt.Errorf("UDP port %q must be an integer: %w", value, err)
+		}
+		if port < 1 || port > 65535 {
+			return cfg, fmt.Errorf("UDP port must be between 1 and 65535")
+		}
+		if seenPorts[port] {
+			return cfg, fmt.Errorf("UDP ports must be unique")
+		}
+		seenPorts[port] = true
+		portNumbers = append(portNumbers, port)
 	}
 	if len(devices) < 2 {
 		return cfg, fmt.Errorf("at least two --dev interfaces are required")
@@ -111,6 +139,10 @@ func parseConfig(args []string) (config, error) {
 		}
 		cfg.targetOverride = address
 	}
+	cfg.port = portNumbers[0]
+	if len(portNumbers) > 1 {
+		cfg.ports = portNumbers
+	}
 	return cfg, nil
 }
 
@@ -123,22 +155,37 @@ func parseIPv4(value string) (netip.Addr, error) {
 }
 
 func parseEnvironment(environment map[string]string) (config, error) {
-	for _, name := range []string{"RELAY_ID", "BROADCAST_PORT", "INTERFACES"} {
+	for _, name := range []string{"RELAY_ID", "INTERFACES"} {
 		if strings.TrimSpace(environment[name]) == "" {
 			return config{}, fmt.Errorf("%s is required", name)
 		}
+	}
+	singlePort := strings.TrimSpace(environment["BROADCAST_PORT"])
+	multiplePorts := strings.TrimSpace(environment["BROADCAST_PORTS"])
+	if singlePort == "" && multiplePorts == "" {
+		return config{}, fmt.Errorf("BROADCAST_PORT or BROADCAST_PORTS is required")
+	}
+	if singlePort != "" && multiplePorts != "" {
+		return config{}, fmt.Errorf("set only one of BROADCAST_PORT or BROADCAST_PORTS")
 	}
 
 	relayID, err := strconv.Atoi(strings.TrimSpace(environment["RELAY_ID"]))
 	if err != nil {
 		return config{}, fmt.Errorf("RELAY_ID must be an integer: %w", err)
 	}
-	port, err := strconv.Atoi(strings.TrimSpace(environment["BROADCAST_PORT"]))
-	if err != nil {
-		return config{}, fmt.Errorf("BROADCAST_PORT must be an integer: %w", err)
-	}
 
-	args := []string{"--id", strconv.Itoa(relayID), "--port", strconv.Itoa(port)}
+	args := []string{"--id", strconv.Itoa(relayID)}
+	if multiplePorts != "" {
+		for _, value := range strings.Split(multiplePorts, ",") {
+			value = strings.TrimSpace(value)
+			if value == "" {
+				return config{}, fmt.Errorf("BROADCAST_PORTS must be a comma-separated list of UDP ports")
+			}
+			args = append(args, "--port", value)
+		}
+	} else {
+		args = append(args, "--port", singlePort)
+	}
 	for _, name := range strings.Split(environment["INTERFACES"], ",") {
 		name = strings.TrimSpace(name)
 		if name != "" {
