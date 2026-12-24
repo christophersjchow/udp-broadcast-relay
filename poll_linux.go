@@ -10,12 +10,12 @@ import (
 )
 
 func pollFileDescriptors(descriptors []pollDescriptor, timeoutMilliseconds int) (int, error) {
-	var descriptorPointer uintptr
+	var descriptorPointer unsafe.Pointer
 	if len(descriptors) != 0 {
-		descriptorPointer = uintptr(unsafe.Pointer(&descriptors[0]))
+		descriptorPointer = unsafe.Pointer(&descriptors[0])
 	}
 	timeout := syscall.NsecToTimespec(int64(timeoutMilliseconds) * int64(time.Millisecond))
-	ready, _, errno := syscall.Syscall6(syscall.SYS_PPOLL, descriptorPointer, uintptr(len(descriptors)), uintptr(unsafe.Pointer(&timeout)), 0, 0, 0)
+	ready, _, errno := syscall.Syscall6(syscall.SYS_PPOLL, uintptr(descriptorPointer), uintptr(len(descriptors)), uintptr(unsafe.Pointer(&timeout)), 0, 0, 0)
 	runtime.KeepAlive(descriptors)
 	runtime.KeepAlive(&timeout)
 	if errno != 0 {
