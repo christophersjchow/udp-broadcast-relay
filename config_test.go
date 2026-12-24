@@ -199,3 +199,73 @@ func TestParseEnvironmentRejectsInvalidConfiguration(t *testing.T) {
 		})
 	}
 }
+
+
+func TestParseEnvironmentSupportsMultiplePorts(t *testing.T) {
+	got, err := parseEnvironment(map[string]string{
+		"RELAY_ID":       "2",
+		"BROADCAST_PORTS": "30050, 32410,32412,32413,32414",
+		"INTERFACES":     "eth0,eth0.100",
+	})
+	if err != nil {
+		t.Fatalf("parseEnvironment() error = %v", err)
+	}
+
+	want := config{
+		relayID:    2,
+		port:       30050,
+		ports:      []int{30050, 32410, 32412, 32413, 32414},
+		interfaces: []string{"eth0", "eth0.100"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("parseEnvironment() = %#v, want %#v", got, want)
+	}
+}
+
+func TestParseConfigAcceptsRepeatedPortFlags(t *testing.T) {
+	got, err := parseConfig([]string{
+		"--id", "1", "--port", "30050", "--port", "32410",
+		"--dev", "eth0", "--dev", "eth0.100",
+	})
+	if err != nil {
+		t.Fatalf("parseConfig() error = %v", err)
+	}
+	if got.port != 30050 || !reflect.DeepEqual(got.ports, []int{30050, 32410}) {
+		t.Errorf("parsed ports = primary %d, all %v; want primary 30050 and [30050 32410]", got.port, got.ports)
+	}
+}
+
+func TestParseEnvironmentRejectsInvalidPortLists(t *testing.T) {
+	tests := []struct {
+		name        string
+		environment map[string]string
+	}{
+		{
+			name: "empty item",
+			environment: map[string]string{
+				"RELAY_ID": "1", "BROADCAST_PORTS": "30050,,32410", "INTERFACES": "eth0,eth0.100",
+			},
+		},
+		{
+			name: "duplicate port",
+			environment: map[string]string{
+				"RELAY_ID": "1", "BROADCAST_PORTS": "30050,32410,30050", "INTERFACES": "eth0,eth0.100",
+			},
+		},
+		{
+			name: "both port variables",
+			environment: map[string]string{
+				"RELAY_ID": "1", "BROADCAST_PORT": "30050", "BROADCAST_PORTS": "32410",
+				"INTERFACES": "eth0,eth0.100",
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if _, err := parseEnvironment(test.environment); err == nil {
+				t.Fatal("parseEnvironment() succeeded for invalid port configuration")
+			}
+		})
+	}
+}
