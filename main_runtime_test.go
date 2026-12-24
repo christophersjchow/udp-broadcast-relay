@@ -297,7 +297,7 @@ func TestRunWithRuntimeRelaysPacketsOnConfiguredPort(t *testing.T) {
 		},
 		waitForReadable: func(fileDescriptors []int, _ time.Duration) ([]int, error) {
 			if len(fileDescriptors) != 2 {
-				t.Errorf("waitForReadable() descriptors = %v, want two sockets", fileDescriptors)
+				t.Fatalf("waitForReadable() descriptors = %v, want two sockets", fileDescriptors)
 				return nil, nil
 			}
 			return []int{fileDescriptors[1]}, nil
