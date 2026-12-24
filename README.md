@@ -19,7 +19,7 @@ interfaces:
 ```yaml
 services:
   udp-broadcast-relay:
-    image: ghcr.io/christophersjchow/udp-broadcast-relay:0.2.1
+    image: ghcr.io/christophersjchow/udp-broadcast-relay:0.3.0
     container_name: udp-broadcast-relay
     restart: unless-stopped
     network_mode: host
@@ -28,15 +28,18 @@ services:
       - NET_RAW
     environment:
       RELAY_ID: "1"
-      BROADCAST_PORT: "30050"
+      BROADCAST_PORTS: "30050,32410,32412,32413,32414"
       INTERFACES: "eth0,eth0.100"
       DEBUG: "false"
 ```
 
 Set `INTERFACES` to the host interface names between which packets should be
 relayed. Separate multiple names with commas. Use a unique `RELAY_ID` between
-1 and 99 for relays sharing a network. `BROADCAST_PORT` selects the UDP port.
-Set `DEBUG` to `true` to include packet-level details in the logs.
+1 and 99 for relays sharing a network. Set `BROADCAST_PORTS` to a comma-separated
+list of UDP ports; the relay opens one receiver for each port. `BROADCAST_PORT`
+remains available for single-port configurations, and the command-line `--port`
+option can be repeated. Set `DEBUG` to `true` to include packet-level details in
+the logs.
 
 Optional `MULTICAST_GROUP`, `SPOOF_SOURCE`, and `TARGET_OVERRIDE` settings
 are available for networks that need custom multicast or packet addressing.
