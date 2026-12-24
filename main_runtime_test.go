@@ -1,3 +1,4 @@
+/Users/chris/.zlogin:9: nice(5) failed: operation not permitted
 package main
 
 import (
@@ -276,7 +277,6 @@ func TestRunWithRuntimeContinuesAfterTransientReceiveError(t *testing.T) {
 		t.Errorf("logs = %q, want receive failure", output.String())
 	}
 }
-
 
 func TestRunWithRuntimeRelaysPacketsOnConfiguredPort(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
