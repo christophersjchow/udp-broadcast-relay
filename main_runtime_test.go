@@ -347,3 +347,61 @@ func TestRunWithRuntimeRelaysPacketsOnConfiguredPort(t *testing.T) {
 		t.Errorf("closed receiver FDs = %v, want [101 102]", closedReceivers)
 	}
 }
+
+func TestRunWithRuntimeContinuesReadyBatchAfterUnchangedRefresh(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	clock := time.Unix(1, 0)
+	readCalls := 0
+	sentPorts := []int{}
+	var openedPorts []int
+	runtime := relayRuntime{
+		readInterfaceStates: func([]string) ([]interfaceState, bool) {
+			readCalls++
+			return testReadyInterfaces(4), true
+		},
+		openReceiver: func(cfg config, _ []interfaceState) (int, error) {
+			openedPorts = append(openedPorts, cfg.port)
+			return 100 + len(openedPorts), nil
+		},
+		openSenders: func(states []interfaceState) ([]sender, error) {
+			return []sender{{iface: states[0], fd: states[0].Index}, {iface: states[1], fd: states[1].Index}}, nil
+		},
+		waitForReadable: func(fileDescriptors []int, _ time.Duration) ([]int, error) {
+			return append([]int(nil), fileDescriptors...), nil
+		},
+		readPacket: func(fd int) (receivedPacket, error) {
+			if fd == 101 {
+				return receivedPacket{interfaceID: 99, ttl: 64}, nil
+			}
+			cancel()
+			return receivedPacket{
+				source: netip.MustParseAddr("198.51.100.20"), sourcePort: 54321,
+				destination: globalBroadcast, interfaceID: 2, ttl: 64, payload: []byte("discovery"),
+			}, nil
+		},
+		closeReceiver: func(int) error { return nil },
+		closeSenders:  func([]sender) {},
+		sendPacket: func(_ int, packet []byte, _ netip.Addr) error {
+			sentPorts = append(sentPorts, int(packet[ipHeaderLength+2])<<8|int(packet[ipHeaderLength+3]))
+			return nil
+		},
+		now:   func() time.Time { return clock },
+		sleep: func(time.Duration) {},
+	}
+
+	cfg := config{relayID: 1, port: 30050, ports: []int{30050, 32410}, interfaces: []string{"eth0", "eth1"}}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	if err := runWithRuntime(ctx, cfg, logger, runtime); err != nil {
+		t.Fatalf("runWithRuntime() error = %v", err)
+	}
+	if readCalls != 2 {
+		t.Errorf("interface-state reads = %d, want initial read plus unchanged refresh", readCalls)
+	}
+	if !reflect.DeepEqual(openedPorts, []int{30050, 32410}) {
+		t.Errorf("opened ports = %v, want one receiver set", openedPorts)
+	}
+	if !reflect.DeepEqual(sentPorts, []int{32410}) {
+		t.Errorf("forwarded UDP ports = %v, want the second ready port", sentPorts)
+	}
+}
