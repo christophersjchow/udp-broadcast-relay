@@ -276,3 +276,68 @@ func TestRunWithRuntimeContinuesAfterTransientReceiveError(t *testing.T) {
 		t.Errorf("logs = %q, want receive failure", output.String())
 	}
 }
+
+
+func TestRunWithRuntimeRelaysPacketsOnConfiguredPort(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	clock := time.Unix(1, 0)
+	receiverPorts := map[int]int{}
+	var openedPorts []int
+	var closedReceivers []int
+	var sentPorts []int
+	runtime := relayRuntime{
+		readInterfaceStates: func([]string) ([]interfaceState, bool) {
+			return testReadyInterfaces(4), true
+		},
+		openReceiver: func(cfg config, _ []interfaceState) (int, error) {
+			fd := 100 + len(openedPorts) + 1
+			openedPorts = append(openedPorts, cfg.port)
+			receiverPorts[fd] = cfg.port
+			return fd, nil
+		},
+		openSenders: func(states []interfaceState) ([]sender, error) {
+			return []sender{{iface: states[0], fd: states[0].Index}, {iface: states[1], fd: states[1].Index}}, nil
+		},
+		readPacket: func(fd int) (receivedPacket, error) {
+			if receiverPorts[fd] != 32410 {
+				return receivedPacket{}, syscall.EAGAIN
+			}
+			cancel()
+			return receivedPacket{
+				source: netip.MustParseAddr("198.51.100.20"), sourcePort: 54321,
+				destination: globalBroadcast, interfaceID: 2, ttl: 64, payload: []byte("plex discovery"),
+			}, nil
+		},
+		closeReceiver: func(fd int) error {
+			closedReceivers = append(closedReceivers, fd)
+			return nil
+		},
+		closeSenders: func([]sender) {},
+		sendPacket: func(_ int, datagram []byte, _ netip.Addr) error {
+			sentPorts = append(sentPorts, int(datagram[ipHeaderLength+2])<<8|int(datagram[ipHeaderLength+3]))
+			return nil
+		},
+		now:   func() time.Time { return clock },
+		sleep: func(time.Duration) {},
+	}
+
+	cfg := config{
+		relayID: 1, port: 30050, ports: []int{30050, 32410},
+		interfaces: []string{"eth0", "eth1"},
+	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	if err := runWithRuntime(ctx, cfg, logger, runtime); err != nil {
+		t.Fatalf("runWithRuntime() error = %v", err)
+	}
+
+	if !reflect.DeepEqual(openedPorts, []int{30050, 32410}) {
+		t.Errorf("opened ports = %v, want [30050 32410]", openedPorts)
+	}
+	if !reflect.DeepEqual(sentPorts, []int{32410}) {
+		t.Errorf("forwarded UDP ports = %v, want [32410]", sentPorts)
+	}
+	if !reflect.DeepEqual(closedReceivers, []int{101, 102}) {
+		t.Errorf("closed receiver FDs = %v, want [101 102]", closedReceivers)
+	}
+}
