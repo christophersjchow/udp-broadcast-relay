@@ -14,13 +14,13 @@ func TestWaitForReadableReturnsOnlyReadyDescriptors(t *testing.T) {
 	if err := syscall.Pipe(idlePipe[:]); err != nil {
 		t.Fatalf("create idle pipe: %v", err)
 	}
-	defer syscall.Close(idlePipe[0])
-	defer syscall.Close(idlePipe[1])
+	t.Cleanup(func() { closeTestFileDescriptor(t, idlePipe[0]) })
+	t.Cleanup(func() { closeTestFileDescriptor(t, idlePipe[1]) })
 	if err := syscall.Pipe(readyPipe[:]); err != nil {
 		t.Fatalf("create ready pipe: %v", err)
 	}
-	defer syscall.Close(readyPipe[0])
-	defer syscall.Close(readyPipe[1])
+	t.Cleanup(func() { closeTestFileDescriptor(t, readyPipe[0]) })
+	t.Cleanup(func() { closeTestFileDescriptor(t, readyPipe[1]) })
 	if _, err := syscall.Write(readyPipe[1], []byte("packet")); err != nil {
 		t.Fatalf("write ready pipe: %v", err)
 	}
@@ -31,6 +31,13 @@ func TestWaitForReadableReturnsOnlyReadyDescriptors(t *testing.T) {
 	}
 	if want := []int{readyPipe[0]}; !reflect.DeepEqual(got, want) {
 		t.Errorf("waitForReadable() = %v, want %v", got, want)
+	}
+}
+
+func closeTestFileDescriptor(t *testing.T, fileDescriptor int) {
+	t.Helper()
+	if err := syscall.Close(fileDescriptor); err != nil {
+		t.Errorf("close file descriptor %d: %v", fileDescriptor, err)
 	}
 }
 
