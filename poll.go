@@ -26,7 +26,7 @@ func waitForReadable(fileDescriptors []int, timeout time.Duration) ([]int, error
 	}
 
 	selectTimeout := syscall.NsecToTimeval(timeout.Nanoseconds())
-	if err := syscall.Select(maxFileDescriptor+1, &readSet, nil, nil, &selectTimeout); err != nil {
+	if err := selectReadable(maxFileDescriptor+1, &readSet, &selectTimeout); err != nil {
 		return nil, err
 	}
 
