@@ -1,3 +1,4 @@
+/Users/chris/.zlogin:9: nice(5) failed: operation not permitted
 // Copyright 2026 Christopher Chow. See LICENSE and README.md.
 
 package main
@@ -13,12 +14,12 @@ import (
 )
 
 const (
-	defaultPollInterval  = time.Second
+	defaultPollInterval   = time.Second
 	defaultReceiveTimeout = 100 * time.Millisecond
-	maxUDPPayload        = 65507
-	ipHeaderLength       = 20
-	udpHeaderLength      = 8
-	ttlIDOffset          = 64
+	maxUDPPayload         = 65507
+	ipHeaderLength        = 20
+	udpHeaderLength       = 8
+	ttlIDOffset           = 64
 
 	// Linux IPv4 socket options and ancillary message types.
 	ipHeaderIncluded = 3
