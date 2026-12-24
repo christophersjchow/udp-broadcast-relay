@@ -37,6 +37,7 @@ type relayRuntime struct {
 	readInterfaceStates func([]string) ([]interfaceState, bool)
 	openReceiver        func(config, []interfaceState) (int, error)
 	openSenders         func([]interfaceState) ([]sender, error)
+	waitForReadable     func([]int, time.Duration) ([]int, error)
 	readPacket          func(int) (receivedPacket, error)
 	closeReceiver       func(int) error
 	closeSenders        func([]sender)
@@ -50,6 +51,7 @@ func systemRelayRuntime() relayRuntime {
 		readInterfaceStates: readInterfaceStates,
 		openReceiver:        openReceiver,
 		openSenders:         openSenders,
+		waitForReadable:     waitForReadable,
 		readPacket:          readPacket,
 		closeReceiver:       syscall.Close,
 		closeSenders:        closeSenders,
@@ -60,6 +62,11 @@ func systemRelayRuntime() relayRuntime {
 }
 
 func runWithRuntime(ctx context.Context, cfg config, logger *slog.Logger, runtime relayRuntime) error {
+	if runtime.waitForReadable == nil {
+		runtime.waitForReadable = func(fileDescriptors []int, _ time.Duration) ([]int, error) {
+			return fileDescriptors, nil
+		}
+	}
 	var receivers []portReceiver
 	var senders []sender
 	var current []interfaceState
@@ -136,13 +143,38 @@ func runWithRuntime(ctx context.Context, cfg config, logger *slog.Logger, runtim
 			continue
 		}
 
+		fileDescriptors := make([]int, 0, len(receivers))
 		for _, receiver := range receivers {
+			fileDescriptors = append(fileDescriptors, receiver.fd)
+		}
+		readyFileDescriptors, err := runtime.waitForReadable(fileDescriptors, defaultReceiveTimeout)
+		if err != nil {
+			if isReceiveTimeout(err) {
+				continue
+			}
+			logger.Error("waiting for receive sockets failed", "error", err.Error())
+			runtime.sleep(100 * time.Millisecond)
+			continue
+		}
+		for _, fileDescriptor := range readyFileDescriptors {
 			select {
 			case <-ctx.Done():
 				return nil
 			default:
 			}
-			packet, err := runtime.readPacket(receiver.fd)
+			var receiver portReceiver
+			found := false
+			for _, candidate := range receivers {
+				if candidate.fd == fileDescriptor {
+					receiver = candidate
+					found = true
+					break
+				}
+			}
+			if !found {
+				continue
+			}
+			packet, err := runtime.readPacket(fileDescriptor)
 			if err != nil {
 				if isReceiveTimeout(err) || errors.Is(err, errInvalidPacket) {
 					continue
