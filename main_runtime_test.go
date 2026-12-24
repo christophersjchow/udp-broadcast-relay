@@ -1,4 +1,3 @@
-/Users/chris/.zlogin:9: nice(5) failed: operation not permitted
 package main
 
 import (
