@@ -1,3 +1,4 @@
+/Users/chris/.zlogin:9: nice(5) failed: operation not permitted
 // Copyright 2026 Christopher Chow. See LICENSE and README.md.
 
 package main
