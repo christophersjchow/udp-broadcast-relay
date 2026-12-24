@@ -161,7 +161,7 @@ func openReceiver(cfg config, states []interfaceState) (int, error) {
 			return closeOnError(err)
 		}
 	}
-	timeout := syscall.NsecToTimeval(defaultPollInterval.Nanoseconds())
+	timeout := syscall.NsecToTimeval(defaultReceiveTimeout.Nanoseconds())
 	if err := syscall.SetsockoptTimeval(fd, syscall.SOL_SOCKET, syscall.SO_RCVTIMEO, &timeout); err != nil {
 		return closeOnError(err)
 	}
