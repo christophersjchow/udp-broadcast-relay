@@ -31,7 +31,7 @@ func testReadyInterfaces(secondIndex int) []interfaceState {
 
 func TestSystemRelayRuntimeWiresDependencies(t *testing.T) {
 	runtime := systemRelayRuntime()
-	if runtime.readInterfaceStates == nil || runtime.openReceiver == nil || runtime.openSenders == nil ||
+	if runtime.readInterfaceStates == nil || runtime.openReceiver == nil || runtime.openSenders == nil || runtime.waitForReadable == nil ||
 		runtime.readPacket == nil || runtime.closeReceiver == nil || runtime.closeSenders == nil ||
 		runtime.sendPacket == nil || runtime.now == nil || runtime.sleep == nil {
 		t.Fatal("systemRelayRuntime() returned an incomplete runtime")
@@ -294,6 +294,13 @@ func TestRunWithRuntimeRelaysPacketsOnConfiguredPort(t *testing.T) {
 			openedPorts = append(openedPorts, cfg.port)
 			receiverPorts[fd] = cfg.port
 			return fd, nil
+		},
+		waitForReadable: func(fileDescriptors []int, _ time.Duration) ([]int, error) {
+			if len(fileDescriptors) != 2 {
+				t.Errorf("waitForReadable() descriptors = %v, want two sockets", fileDescriptors)
+				return nil, nil
+			}
+			return []int{fileDescriptors[1]}, nil
 		},
 		openSenders: func(states []interfaceState) ([]sender, error) {
 			return []sender{{iface: states[0], fd: states[0].Index}, {iface: states[1], fd: states[1].Index}}, nil
