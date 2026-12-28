@@ -16,6 +16,7 @@ type interfaceState struct {
 	Name      string     `json:"name"`
 	Present   bool       `json:"present"`
 	Index     int        `json:"if_index"`
+	MTU       int        `json:"mtu,omitempty"`
 	Flags     net.Flags  `json:"-"`
 	OperState string     `json:"oper_state"`
 	IPv4      netip.Addr `json:"ipv4,omitempty"`
@@ -35,7 +36,7 @@ func readInterfaceState(name string) interfaceState {
 
 func interfaceStateFrom(name string, iface net.Interface, addresses []net.Addr, operState string) interfaceState {
 	state := interfaceState{
-		Name: name, Present: true, Index: iface.Index, Flags: iface.Flags, OperState: operState,
+		Name: name, Present: true, Index: iface.Index, MTU: iface.MTU, Flags: iface.Flags, OperState: operState,
 	}
 	for _, address := range addresses {
 		ipNet, ok := address.(*net.IPNet)

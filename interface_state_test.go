@@ -84,11 +84,12 @@ func TestInterfaceStateFromParsesAddressesAndReadiness(t *testing.T) {
 		wantIPv4   netip.Addr
 		wantPrefix int
 		wantBcast  netip.Addr
+		wantMTU    int
 	}{
 		{
-			name: "ready broadcast interface", iface: net.Interface{Name: "eth0", Index: 2, Flags: net.FlagUp | net.FlagBroadcast},
+			name: "ready broadcast interface", iface: net.Interface{Name: "eth0", Index: 2, MTU: 1500, Flags: net.FlagUp | net.FlagBroadcast},
 			addresses: []net.Addr{ipv4}, operState: "up", wantReady: true,
-			wantIPv4: netip.MustParseAddr("192.0.2.25"), wantPrefix: 24, wantBcast: netip.MustParseAddr("192.0.2.255"),
+			wantIPv4: netip.MustParseAddr("192.0.2.25"), wantPrefix: 24, wantBcast: netip.MustParseAddr("192.0.2.255"), wantMTU: 1500,
 		},
 		{
 			name: "ready non-broadcast interface", iface: net.Interface{Name: "eth1", Index: 3, Flags: net.FlagUp},
@@ -130,6 +131,9 @@ func TestInterfaceStateFromParsesAddressesAndReadiness(t *testing.T) {
 			}
 			if got.Broadcast != test.wantBcast {
 				t.Errorf("Broadcast = %s, want %s", got.Broadcast, test.wantBcast)
+			}
+			if got.MTU != test.wantMTU {
+				t.Errorf("MTU = %d, want %d", got.MTU, test.wantMTU)
 			}
 		})
 	}

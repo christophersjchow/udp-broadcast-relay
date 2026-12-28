@@ -205,3 +205,41 @@ func TestForwardDropsPacketsThatCannotBeBuilt(t *testing.T) {
 		t.Errorf("send calls/logs = %d/%q, want dropped packet log without send", sendCalls, output.String())
 	}
 }
+
+func TestForwardRespectsEgressMTU(t *testing.T) {
+	states := testReadyInterfaces(4)
+	states[1].MTU = 1500
+	senders := []sender{{iface: states[1], fd: 4}}
+	packet := receivedPacket{
+		source: netip.MustParseAddr("192.0.2.10"), sourcePort: 54321,
+		destination: globalBroadcast, interfaceID: states[0].Index, ttl: 64,
+	}
+
+	tests := []struct {
+		name        string
+		payloadSize int
+		wantSend    bool
+	}{
+		{name: "packet fits exactly", payloadSize: 1472, wantSend: true},
+		{name: "packet exceeds MTU", payloadSize: 1473},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			packet.payload = make([]byte, test.payloadSize)
+			var output bytes.Buffer
+			sendCalls := 0
+			forward(slog.New(slog.NewTextHandler(&output, nil)), config{relayID: 1, port: 30050},
+				packet, states, senders, func(int, []byte, netip.Addr) error {
+					sendCalls++
+					return nil
+				})
+			if (sendCalls == 1) != test.wantSend {
+				t.Errorf("send calls = %d, wantSend = %t", sendCalls, test.wantSend)
+			}
+			if !test.wantSend && !strings.Contains(output.String(), "dropping packet larger than egress MTU") {
+				t.Errorf("logs = %q, want MTU drop warning", output.String())
+			}
+		})
+	}
+}
