@@ -17,14 +17,17 @@ type receivedPacket struct {
 	destination netip.Addr
 	interfaceID int
 	ttl         int
+	tos         int
 	payload     []byte
 }
 
 var errInvalidPacket = errors.New("missing or invalid IPv4 packet metadata")
 
+const relayPacketTOS = 0x04 // DSCP 1 marks relayed packets across TTL changes.
+
 func readPacket(fd int) (receivedPacket, error) {
 	buffer := make([]byte, maxUDPPayload)
-	oob := make([]byte, syscall.CmsgSpace(12)+syscall.CmsgSpace(4))
+	oob := make([]byte, syscall.CmsgSpace(12)+syscall.CmsgSpace(4)+syscall.CmsgSpace(1))
 	length, oobLength, flags, address, err := syscall.Recvmsg(fd, buffer, oob, 0)
 	if err != nil {
 		return receivedPacket{}, err
@@ -61,6 +64,10 @@ func readPacket(fd int) (receivedPacket, error) {
 			if len(message.Data) >= 4 {
 				packet.ttl = int(int32(binary.NativeEndian.Uint32(message.Data[:4])))
 			}
+		case ipTOSMessage:
+			if len(message.Data) >= 1 {
+				packet.tos = int(message.Data[0])
+			}
 		}
 	}
 	if packet.interfaceID <= 0 || packet.ttl <= 0 || !packet.destination.IsValid() {
@@ -85,6 +92,7 @@ func makeIPv4UDP(source, destination netip.Addr, sourcePort, destinationPort, tt
 	}
 	packet := make([]byte, ipHeaderLength+udpHeaderLength+len(payload))
 	packet[0] = 0x45
+	packet[1] = relayPacketTOS
 	binary.BigEndian.PutUint16(packet[2:4], uint16(len(packet)))
 	binary.BigEndian.PutUint16(packet[4:6], 0x1234)
 	packet[8] = byte(ttl)
@@ -113,7 +121,7 @@ func ipv4Checksum(header []byte) uint16 {
 }
 
 func isRelayEcho(packet receivedPacket, relayID int) bool {
-	return packet.ttl == relayID+ttlIDOffset
+	return packet.tos&0xfc == relayPacketTOS&0xfc || packet.ttl == relayID+ttlIDOffset
 }
 
 type outboundPacket struct {

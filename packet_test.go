@@ -22,9 +22,9 @@ func TestMakeIPv4UDPEncodesRelayDatagram(t *testing.T) {
 	}
 
 	// Known IPv4/UDP encoding for the values above; the IPv4 header checksum
-	// is 0xe298, and a zero UDP checksum is valid for IPv4.
+	// is 0xe294, and a zero UDP checksum is valid for IPv4.
 	want := []byte{
-		0x45, 0x00, 0x00, 0x20, 0x12, 0x34, 0x00, 0x00, 0x41, 0x11, 0xe2, 0x98,
+		0x45, relayPacketTOS, 0x00, 0x20, 0x12, 0x34, 0x00, 0x00, 0x41, 0x11, 0xe2, 0x94,
 		192, 0, 2, 1, 192, 0, 2, 255,
 		0x9c, 0x40, 0x75, 0x62, 0x00, 0x0c, 0x00, 0x00,
 		0xde, 0xad, 0xbe, 0xef,
@@ -79,12 +79,23 @@ func TestMakeIPv4UDAcceptsMaximumPayload(t *testing.T) {
 	}
 }
 
-func TestRelayEchoIsIdentifiedByRelayIDAndTTL(t *testing.T) {
-	if !isRelayEcho(receivedPacket{ttl: 65}, 1) {
-		t.Fatal("packet with this relay's TTL was not identified as an echo")
+func TestRelayEchoUsesTOSMarkerAcrossTTLChanges(t *testing.T) {
+	tests := []struct {
+		name   string
+		packet receivedPacket
+		want   bool
+	}{
+		{name: "legacy exact TTL marker", packet: receivedPacket{ttl: 65}, want: true},
+		{name: "marked packet after TTL decrement", packet: receivedPacket{ttl: 60, tos: relayPacketTOS | 3}, want: true},
+		{name: "ordinary high TTL packet", packet: receivedPacket{ttl: 128}, want: false},
+		{name: "unmarked different relay TTL", packet: receivedPacket{ttl: 66}, want: false},
 	}
-	if isRelayEcho(receivedPacket{ttl: 66}, 1) {
-		t.Fatal("packet with a different relay TTL was identified as an echo")
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := isRelayEcho(test.packet, 1); got != test.want {
+				t.Errorf("isRelayEcho() = %t, want %t", got, test.want)
+			}
+		})
 	}
 }
 

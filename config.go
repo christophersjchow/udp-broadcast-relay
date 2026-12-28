@@ -25,6 +25,8 @@ const (
 	ipPacketInfo     = 8
 	ipReceiveTTL     = 12
 	ipTTLMessage     = 2
+	ipReceiveTOS     = 13
+	ipTOSMessage     = 1
 	soBindToDevice   = 25
 	soReusePort      = 15
 )
