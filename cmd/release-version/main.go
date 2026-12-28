@@ -31,14 +31,35 @@ func nextReleaseTagWithGit(git func(...string) (string, error)) (string, string,
 		return "", "", err
 	}
 
-	previousTag := ""
+	stableTags := make([]string, 0)
 	for _, tag := range strings.Fields(tags) {
 		if _, err := releaseversion.ParseTag(tag); err == nil {
-			previousTag = tag
-			break
+			stableTags = append(stableTags, tag)
 		}
 	}
 
+	head, err := git("rev-parse", "HEAD")
+	if err != nil {
+		return "", "", err
+	}
+	if len(stableTags) > 0 {
+		tagCommit, err := git("rev-parse", stableTags[0]+"^{commit}")
+		if err != nil {
+			return "", "", err
+		}
+		if strings.TrimSpace(tagCommit) == strings.TrimSpace(head) {
+			previousTag := ""
+			if len(stableTags) > 1 {
+				previousTag = stableTags[1]
+			}
+			return stableTags[0], previousTag, nil
+		}
+	}
+
+	previousTag := ""
+	if len(stableTags) > 0 {
+		previousTag = stableTags[0]
+	}
 	baseTag := previousTag
 	rangeSpec := "HEAD"
 	if baseTag == "" {

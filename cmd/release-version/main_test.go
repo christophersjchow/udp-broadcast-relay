@@ -13,6 +13,8 @@ func TestNextReleaseTagWithGit(t *testing.T) {
 		log          string
 		tagErr       error
 		logErr       error
+		headCommit   string
+		tagCommit    string
 		wantTag      string
 		wantPrevious string
 		wantRange    string
@@ -20,18 +22,28 @@ func TestNextReleaseTagWithGit(t *testing.T) {
 	}{
 		{
 			name: "minor bump from latest stable tag", tags: "v1.2.3\nv1.2.2\n",
-			log:     "feat: add interface refresh\x00fix: retain source port\x00",
+			log:        "feat: add interface refresh\x00fix: retain source port\x00",
+			headCommit: "head", tagCommit: "tag",
 			wantTag: "v1.3.0", wantPrevious: "v1.2.3", wantRange: "v1.2.3..HEAD",
 		},
 		{
 			name: "initial release ignores invalid tags", tags: "v1.0.0-rc.1\nnot-a-tag\n",
-			log: "docs: clarify setup\x00", wantTag: "v0.1.1", wantRange: "HEAD",
+			log: "docs: clarify setup\x00", headCommit: "head",
+			wantTag: "v0.1.1", wantRange: "HEAD",
 		},
 		{name: "tag lookup fails", tagErr: errors.New("git unavailable"), wantError: true},
 		{
-			name: "commit lookup fails", tags: "v0.2.0\n", logErr: errors.New("history unavailable"), wantError: true,
+			name: "commit lookup fails", tags: "v0.2.0\n", headCommit: "head", tagCommit: "tag",
+			logErr: errors.New("history unavailable"), wantError: true,
 		},
-		{name: "no commits to release", tags: "v0.2.0\n", log: "\x00\n", wantError: true},
+		{
+			name: "no commits to release", tags: "v0.2.0\n", headCommit: "head", tagCommit: "tag",
+			log: "\x00\n", wantError: true,
+		},
+		{
+			name: "retry reuses stable tag on HEAD", tags: "v0.2.0\nv0.1.9\n",
+			headCommit: "same", tagCommit: "same", wantTag: "v0.2.0", wantPrevious: "v0.1.9",
+		},
 	}
 
 	for _, test := range tests {
@@ -44,6 +56,14 @@ func TestNextReleaseTagWithGit(t *testing.T) {
 				switch args[0] {
 				case "tag":
 					return test.tags, test.tagErr
+				case "rev-parse":
+					if len(args) != 2 {
+						t.Fatalf("git rev-parse args = %v, want one revision", args)
+					}
+					if args[1] == "HEAD" {
+						return test.headCommit, nil
+					}
+					return test.tagCommit, nil
 				case "log":
 					if len(args) < 3 {
 						t.Fatalf("git log args = %v, want a range argument", args)
