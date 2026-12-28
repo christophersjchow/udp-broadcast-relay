@@ -33,8 +33,8 @@ func TestReadPacketDecodesIPv4AncillaryMetadata(t *testing.T) {
 	if got.ttl <= 0 {
 		t.Errorf("TTL = %d, want a positive value", got.ttl)
 	}
-	if got.tos != relayPacketTOS {
-		t.Errorf("TOS = %#x, want relay marker %#x", got.tos, relayPacketTOS)
+	if got.tos != int(relayPacketTOS(1)) {
+		t.Errorf("TOS = %#x, want relay marker %#x", got.tos, relayPacketTOS(1))
 	}
 	if string(got.payload) != "relay discovery" {
 		t.Errorf("payload = %q, want %q", got.payload, "relay discovery")
@@ -131,7 +131,7 @@ func sendTestDatagram(t *testing.T, port int, payload []byte) {
 		t.Fatalf("create UDP sender: %v", err)
 	}
 	t.Cleanup(func() { _ = syscall.Close(fd) })
-	if err := syscall.SetsockoptInt(fd, syscall.IPPROTO_IP, syscall.IP_TOS, relayPacketTOS); err != nil {
+	if err := syscall.SetsockoptInt(fd, syscall.IPPROTO_IP, syscall.IP_TOS, int(relayPacketTOS(1))); err != nil {
 		t.Fatalf("set UDP sender TOS: %v", err)
 	}
 	if err := syscall.Sendto(fd, payload, 0, &syscall.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}, Port: port}); err != nil {

@@ -23,7 +23,19 @@ type receivedPacket struct {
 
 var errInvalidPacket = errors.New("missing or invalid IPv4 packet metadata")
 
-const relayPacketTOS = 0x04 // DSCP 1 marks relayed packets across TTL changes.
+const relayTOSMarker = 0x80
+
+func relayPacketTOS(relayID int) byte {
+	return byte(relayTOSMarker | relayID)
+}
+
+func relayMarkerID(tos int) (int, bool) {
+	if tos&relayTOSMarker == 0 {
+		return 0, false
+	}
+	relayID := tos &^ relayTOSMarker
+	return relayID, relayID >= 1 && relayID <= 99
+}
 
 func readPacket(fd int) (receivedPacket, error) {
 	buffer := make([]byte, maxUDPPayload)
@@ -80,7 +92,7 @@ func isReceiveTimeout(err error) bool {
 	return errors.Is(err, syscall.EAGAIN) || errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EINTR)
 }
 
-func makeIPv4UDP(source, destination netip.Addr, sourcePort, destinationPort, ttl int, payload []byte) ([]byte, error) {
+func makeIPv4UDP(source, destination netip.Addr, sourcePort, destinationPort, ttl int, tos byte, payload []byte) ([]byte, error) {
 	if !source.Is4() || !destination.Is4() {
 		return nil, fmt.Errorf("relay addresses must be IPv4")
 	}
@@ -92,7 +104,7 @@ func makeIPv4UDP(source, destination netip.Addr, sourcePort, destinationPort, tt
 	}
 	packet := make([]byte, ipHeaderLength+udpHeaderLength+len(payload))
 	packet[0] = 0x45
-	packet[1] = relayPacketTOS
+	packet[1] = tos
 	binary.BigEndian.PutUint16(packet[2:4], uint16(len(packet)))
 	binary.BigEndian.PutUint16(packet[4:6], 0x1234)
 	packet[8] = byte(ttl)
@@ -121,7 +133,8 @@ func ipv4Checksum(header []byte) uint16 {
 }
 
 func isRelayEcho(packet receivedPacket, relayID int) bool {
-	return packet.tos&0xfc == relayPacketTOS&0xfc || packet.ttl == relayID+ttlIDOffset
+	markerID, marked := relayMarkerID(packet.tos)
+	return (marked && markerID == relayID) || packet.ttl == relayID+ttlIDOffset
 }
 
 type outboundPacket struct {
@@ -162,7 +175,11 @@ func buildForwardedPacket(cfg config, packet receivedPacket, from, output interf
 		}
 	}
 
-	datagram, err := makeIPv4UDP(source, destination, sourcePort, cfg.port, cfg.relayID+ttlIDOffset, packet.payload)
+	tos := relayPacketTOS(cfg.relayID)
+	if _, marked := relayMarkerID(packet.tos); marked {
+		tos = byte(packet.tos)
+	}
+	datagram, err := makeIPv4UDP(source, destination, sourcePort, cfg.port, cfg.relayID+ttlIDOffset, tos, packet.payload)
 	if err != nil {
 		return outboundPacket{}, err
 	}

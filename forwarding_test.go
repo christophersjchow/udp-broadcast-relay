@@ -206,6 +206,41 @@ func TestForwardDropsPacketsThatCannotBeBuilt(t *testing.T) {
 	}
 }
 
+func TestForwardPreservesOriginMarkerAcrossRelays(t *testing.T) {
+	states := testReadyInterfaces(4)
+	packet := receivedPacket{
+		source: netip.MustParseAddr("198.51.100.20"), sourcePort: 54321,
+		destination: globalBroadcast, interfaceID: states[0].Index, ttl: 64,
+		payload: []byte("discovery"),
+	}
+	first, err := buildForwardedPacket(config{relayID: 1, port: 30050}, packet, states[0], states[1])
+	if err != nil {
+		t.Fatalf("build first relay packet: %v", err)
+	}
+	packet.interfaceID = states[1].Index
+	packet.destination = first.destination
+	packet.ttl = int(first.datagram[8]) - 1
+	packet.tos = int(first.datagram[1])
+
+	var secondDatagram []byte
+	var output bytes.Buffer
+	forward(slog.New(slog.NewTextHandler(&output, nil)), config{relayID: 2, port: 30050}, packet,
+		[]interfaceState{states[1], states[0]}, []sender{{iface: states[0], fd: 2}},
+		func(_ int, datagram []byte, _ netip.Addr) error {
+			secondDatagram = append([]byte(nil), datagram...)
+			return nil
+		})
+	if len(secondDatagram) == 0 {
+		t.Fatal("second relay dropped the first relay's packet")
+	}
+	if got, want := secondDatagram[1], relayPacketTOS(1); got != want {
+		t.Errorf("forwarded DS-field marker = %#x, want origin marker %#x", got, want)
+	}
+	if !isRelayEcho(receivedPacket{ttl: int(secondDatagram[8]) - 1, tos: int(secondDatagram[1])}, 1) {
+		t.Fatal("origin relay did not recognize its packet after another relay and TTL decrement")
+	}
+}
+
 func TestForwardRespectsEgressMTU(t *testing.T) {
 	states := testReadyInterfaces(4)
 	states[1].MTU = 1500

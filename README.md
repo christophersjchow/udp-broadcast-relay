@@ -111,8 +111,10 @@ ip -4 address show
 
 The logs include interface indexes and addresses. After a link or address
 change, look for the updated interface state and the `relay ready` message.
-Forwarded packets use DSCP 1 as a loop-prevention marker that survives TTL
-decrements; routers that rewrite DSCP may remove it.
+Forwarded packets use an IPv4 DS-field marker containing the originating
+`RELAY_ID`; other relays preserve it, so a returning packet is dropped by its
+origin even after TTL decrements. Routers that rewrite the DS field may remove
+the marker. The marker replaces the original DSCP/ECN value on relayed packets.
 Packets whose IPv4 size exceeds an egress interface's MTU are dropped with a
 warning; reduce discovery packet size or configure a suitable MTU if this occurs.
 
