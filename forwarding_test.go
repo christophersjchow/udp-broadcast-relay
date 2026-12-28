@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestBuildForwardedPacketAppliesRelayOverrides(t *testing.T) {
@@ -130,8 +131,9 @@ func TestForwardSendsOnlyToOtherReadyInterfaces(t *testing.T) {
 	}
 	var sentFDs []int
 	var output bytes.Buffer
+	tracker := newPacketTracker(defaultLoopWindow)
 	forward(slog.New(slog.NewTextHandler(&output, nil)), config{relayID: 1, port: 30050}, packet, states, senders,
-		func(fd int, _ []byte, _ netip.Addr) error {
+		tracker, time.Unix(1, 0), func(fd int, _ []byte, _ netip.Addr) error {
 			sentFDs = append(sentFDs, fd)
 			return nil
 		})
@@ -145,15 +147,18 @@ func TestForwardIgnoresEchoesAndUnmanagedInterfaces(t *testing.T) {
 	senders := []sender{{iface: states[1], fd: 4}}
 	var output bytes.Buffer
 	logger := newLogger(&output, true)
+	tracker := newPacketTracker(defaultLoopWindow)
+	now := time.Unix(1, 0)
 	sendCalls := 0
 	send := func(int, []byte, netip.Addr) error { sendCalls++; return nil }
 	packet := receivedPacket{source: netip.MustParseAddr("192.0.2.10"), sourcePort: 50000,
 		destination: globalBroadcast, interfaceID: 2, ttl: 65, payload: []byte("hello")}
 
-	forward(logger, config{relayID: 1, port: 30050}, packet, states, senders, send)
+	forward(logger, config{relayID: 1, port: 30050, legacyTTL: true}, packet, states, senders, tracker, now, send)
 	packet.ttl = 64
 	packet.interfaceID = 99
-	forward(logger, config{relayID: 1, port: 30050}, packet, states, senders, send)
+	packet.payload = []byte("unmanaged")
+	forward(logger, config{relayID: 1, port: 30050}, packet, states, senders, tracker, now, send)
 	if sendCalls != 0 {
 		t.Errorf("send calls = %d, want 0 for echo and unmanaged packets", sendCalls)
 	}
@@ -175,7 +180,7 @@ func TestForwardContinuesAfterSendFailure(t *testing.T) {
 	var output bytes.Buffer
 	var sentFDs []int
 	forward(slog.New(slog.NewTextHandler(&output, nil)), config{relayID: 1, port: 30050}, packet, states, senders,
-		func(fd int, _ []byte, _ netip.Addr) error {
+		newPacketTracker(defaultLoopWindow), time.Unix(1, 0), func(fd int, _ []byte, _ netip.Addr) error {
 			sentFDs = append(sentFDs, fd)
 			if fd == 4 {
 				return errors.New("send failed")
@@ -200,32 +205,44 @@ func TestForwardDropsPacketsThatCannotBeBuilt(t *testing.T) {
 	forward(slog.New(slog.NewTextHandler(&output, nil)),
 		config{relayID: 1, port: 30050, spoofSource: spoofLocalPort}, packet,
 		[]interfaceState{from, outputState}, []sender{{iface: outputState, fd: 4}},
+		newPacketTracker(defaultLoopWindow), time.Unix(1, 0),
 		func(int, []byte, netip.Addr) error { sendCalls++; return nil })
 	if sendCalls != 0 || !strings.Contains(output.String(), "could not be built") {
 		t.Errorf("send calls/logs = %d/%q, want dropped packet log without send", sendCalls, output.String())
 	}
 }
 
-func TestForwardPreservesOriginMarkerAcrossRelays(t *testing.T) {
+func TestForwardTracksPacketsAcrossRelaysDespiteAddressAndTOSChanges(t *testing.T) {
 	states := testReadyInterfaces(4)
 	packet := receivedPacket{
 		source: netip.MustParseAddr("198.51.100.20"), sourcePort: 54321,
 		destination: globalBroadcast, interfaceID: states[0].Index, ttl: 64,
-		payload: []byte("discovery"),
+		tos: 0xb8, payload: []byte("discovery"),
 	}
-	first, err := buildForwardedPacket(config{relayID: 1, port: 30050}, packet, states[0], states[1])
-	if err != nil {
-		t.Fatalf("build first relay packet: %v", err)
-	}
-	packet.interfaceID = states[1].Index
-	packet.destination = first.destination
-	packet.ttl = int(first.datagram[8]) - 1
-	packet.tos = int(first.datagram[1])
-
-	var secondDatagram []byte
+	now := time.Unix(1, 0)
+	originTracker := newPacketTracker(defaultLoopWindow)
+	firstRelayTracker := newPacketTracker(defaultLoopWindow)
 	var output bytes.Buffer
+	firstDatagram := []byte(nil)
+	forward(slog.New(slog.NewTextHandler(&output, nil)), config{relayID: 1, port: 30050}, packet,
+		states, []sender{{iface: states[1], fd: 4}}, originTracker, now,
+		func(_ int, datagram []byte, _ netip.Addr) error {
+			firstDatagram = append([]byte(nil), datagram...)
+			return nil
+		})
+	if len(firstDatagram) == 0 {
+		t.Fatal("origin relay did not forward the packet")
+	}
+
+	packet.source = netip.MustParseAddr("192.0.2.2")
+	packet.sourcePort = 30050
+	packet.destination = netip.MustParseAddr("192.0.2.255")
+	packet.interfaceID = states[1].Index
+	packet.ttl = int(firstDatagram[8]) - 1
+	packet.tos = 0xba
+	var secondDatagram []byte
 	forward(slog.New(slog.NewTextHandler(&output, nil)), config{relayID: 2, port: 30050}, packet,
-		[]interfaceState{states[1], states[0]}, []sender{{iface: states[0], fd: 2}},
+		[]interfaceState{states[1], states[0]}, []sender{{iface: states[0], fd: 2}}, firstRelayTracker, now,
 		func(_ int, datagram []byte, _ netip.Addr) error {
 			secondDatagram = append([]byte(nil), datagram...)
 			return nil
@@ -233,11 +250,27 @@ func TestForwardPreservesOriginMarkerAcrossRelays(t *testing.T) {
 	if len(secondDatagram) == 0 {
 		t.Fatal("second relay dropped the first relay's packet")
 	}
-	if got, want := secondDatagram[1], relayPacketTOS(1); got != want {
-		t.Errorf("forwarded DS-field marker = %#x, want origin marker %#x", got, want)
+	if got, want := secondDatagram[1], byte(packet.tos); got != want {
+		t.Errorf("forwarded DS-field = %#x, want incoming value %#x", got, want)
 	}
-	if !isRelayEcho(receivedPacket{ttl: int(secondDatagram[8]) - 1, tos: int(secondDatagram[1])}, 1) {
-		t.Fatal("origin relay did not recognize its packet after another relay and TTL decrement")
+	packet.source = netip.MustParseAddr("198.51.100.2")
+	packet.sourcePort = 45000
+	packet.destination = globalBroadcast
+	packet.interfaceID = states[0].Index
+	packet.ttl = int(secondDatagram[8]) - 1
+	packet.tos = 0xb9
+	returnedSends := 0
+	forward(slog.New(slog.NewTextHandler(&output, nil)), config{relayID: 1, port: 30050}, packet,
+		states, []sender{{iface: states[1], fd: 4}}, originTracker, now.Add(time.Millisecond),
+		func(int, []byte, netip.Addr) error {
+			returnedSends++
+			return nil
+		})
+	if returnedSends != 0 {
+		t.Fatalf("origin relay forwarded its returning packet %d times, want suppression", returnedSends)
+	}
+	if got, want := secondDatagram[1], byte(0xba); got != want {
+		t.Errorf("forwarded DS-field = %#x, want preserved QoS %#x", got, want)
 	}
 }
 
@@ -265,7 +298,7 @@ func TestForwardRespectsEgressMTU(t *testing.T) {
 			var output bytes.Buffer
 			sendCalls := 0
 			forward(slog.New(slog.NewTextHandler(&output, nil)), config{relayID: 1, port: 30050},
-				packet, states, senders, func(int, []byte, netip.Addr) error {
+				packet, states, senders, newPacketTracker(defaultLoopWindow), time.Unix(1, 0), func(int, []byte, netip.Addr) error {
 					sendCalls++
 					return nil
 				})

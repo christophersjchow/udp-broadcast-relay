@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/netip"
 	"syscall"
+	"time"
 )
 
 type receivedPacket struct {
@@ -22,20 +23,6 @@ type receivedPacket struct {
 }
 
 var errInvalidPacket = errors.New("missing or invalid IPv4 packet metadata")
-
-const relayTOSMarker = 0x80
-
-func relayPacketTOS(relayID int) byte {
-	return byte(relayTOSMarker | relayID)
-}
-
-func relayMarkerID(tos int) (int, bool) {
-	if tos&relayTOSMarker == 0 {
-		return 0, false
-	}
-	relayID := tos &^ relayTOSMarker
-	return relayID, relayID >= 1 && relayID <= 99
-}
 
 func readPacket(fd int) (receivedPacket, error) {
 	buffer := make([]byte, maxUDPPayload)
@@ -132,11 +119,6 @@ func ipv4Checksum(header []byte) uint16 {
 	return ^uint16(sum)
 }
 
-func isRelayEcho(packet receivedPacket, relayID int) bool {
-	markerID, marked := relayMarkerID(packet.tos)
-	return (marked && markerID == relayID) || packet.ttl == relayID+ttlIDOffset
-}
-
 type outboundPacket struct {
 	source      netip.Addr
 	sourcePort  int
@@ -175,11 +157,7 @@ func buildForwardedPacket(cfg config, packet receivedPacket, from, output interf
 		}
 	}
 
-	tos := relayPacketTOS(cfg.relayID)
-	if _, marked := relayMarkerID(packet.tos); marked {
-		tos = byte(packet.tos)
-	}
-	datagram, err := makeIPv4UDP(source, destination, sourcePort, cfg.port, cfg.relayID+ttlIDOffset, tos, packet.payload)
+	datagram, err := makeIPv4UDP(source, destination, sourcePort, cfg.port, cfg.relayID+ttlIDOffset, byte(packet.tos), packet.payload)
 	if err != nil {
 		return outboundPacket{}, err
 	}
@@ -188,8 +166,9 @@ func buildForwardedPacket(cfg config, packet receivedPacket, from, output interf
 	}, nil
 }
 
-func forward(logger *slog.Logger, cfg config, packet receivedPacket, states []interfaceState, senders []sender, sendPacket func(int, []byte, netip.Addr) error) {
-	if isRelayEcho(packet, cfg.relayID) {
+func forward(logger *slog.Logger, cfg config, packet receivedPacket, states []interfaceState, senders []sender,
+	tracker *packetTracker, now time.Time, sendPacket func(int, []byte, netip.Addr) error) {
+	if cfg.legacyTTL && packet.ttl == cfg.relayID+ttlIDOffset {
 		logger.Debug("relay echo ignored", "source_ip", packet.source.String(), "source_port", packet.sourcePort)
 		return
 	}
@@ -198,6 +177,14 @@ func forward(logger *slog.Logger, cfg config, packet receivedPacket, states []in
 		logger.Debug("packet received on unmanaged interface", "interface_index", packet.interfaceID)
 		return
 	}
+	if seen, full := tracker.seenOrFull(cfg.port, packet.payload, now); seen {
+		logger.Debug("recent relay packet ignored", "source_ip", packet.source.String(), "source_port", packet.sourcePort)
+		return
+	} else if full {
+		logger.Warn("loop detection cache full; dropping packet", "capacity", tracker.capacity)
+		return
+	}
+	forwarded := false
 	for _, output := range senders {
 		iface := output.iface
 		if iface.Index == from.Index {
@@ -218,7 +205,11 @@ func forward(logger *slog.Logger, cfg config, packet receivedPacket, states []in
 			logger.Error("failed to send packet", "egress_interface", iface.Name, "error", err.Error())
 			continue
 		}
+		forwarded = true
 		logger.Debug("packet relayed", "source_ip", outbound.source.String(), "source_port", outbound.sourcePort,
 			"destination_ip", outbound.destination.String(), "destination_port", cfg.port, "egress_interface", iface.Name)
+	}
+	if forwarded {
+		tracker.remember(cfg.port, packet.payload, now)
 	}
 }

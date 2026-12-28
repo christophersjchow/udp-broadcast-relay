@@ -4,17 +4,20 @@ import (
 	"net/netip"
 	"reflect"
 	"testing"
+	"time"
 )
 
 func TestParseEnvironment(t *testing.T) {
 	got, err := parseEnvironment(map[string]string{
-		"RELAY_ID":        "1",
-		"BROADCAST_PORT":  "30050",
-		"INTERFACES":      " eth0, eth0.100 ",
-		"MULTICAST_GROUP": "239.255.255.250",
-		"SPOOF_SOURCE":    "1.1.1.1",
-		"TARGET_OVERRIDE": "255.255.255.255",
-		"DEBUG":           "TrUe",
+		"RELAY_ID":              "1",
+		"BROADCAST_PORT":        "30050",
+		"INTERFACES":            " eth0, eth0.100 ",
+		"MULTICAST_GROUP":       "239.255.255.250",
+		"SPOOF_SOURCE":          "1.1.1.1",
+		"TARGET_OVERRIDE":       "255.255.255.255",
+		"LOOP_DETECTION_WINDOW": "5s",
+		"LEGACY_TTL_DETECTION":  "true",
+		"DEBUG":                 "TrUe",
 	})
 	if err != nil {
 		t.Fatalf("parseEnvironment() error = %v", err)
@@ -27,6 +30,8 @@ func TestParseEnvironment(t *testing.T) {
 		multicast:      []netip.Addr{netip.MustParseAddr("239.255.255.250")},
 		spoofSource:    netip.MustParseAddr("1.1.1.1"),
 		targetOverride: netip.MustParseAddr("255.255.255.255"),
+		loopWindow:     5 * time.Second,
+		legacyTTL:      true,
 		debug:          true,
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -40,11 +45,13 @@ func TestParseConfigAcceptsRelayCommandLineFlags(t *testing.T) {
 		"--dev", "eth0", "--dev", "eth0.100",
 		"--multicast", "239.255.255.250",
 		"-s", "1.1.1.2", "-t", "255.255.255.255", "-d",
+		"--loop-window", "5s", "--legacy-ttl-detection",
 	})
 	if err != nil {
 		t.Fatalf("parseConfig() error = %v", err)
 	}
-	if got.relayID != 1 || got.port != 30050 || len(got.interfaces) != 2 || len(got.multicast) != 1 || !got.debug {
+	if got.relayID != 1 || got.port != 30050 || len(got.interfaces) != 2 || len(got.multicast) != 1 ||
+		!got.debug || got.loopWindow != 5*time.Second || !got.legacyTTL {
 		t.Errorf("parseConfig() = %#v, did not preserve command-line options", got)
 	}
 	if got.spoofSource != spoofLocalSrc || got.targetOverride != globalBroadcast {
@@ -61,6 +68,7 @@ func TestParseConfigRejectsInvalidInput(t *testing.T) {
 	}{
 		{name: "relay ID below range", args: []string{"--id", "0", "--port", "30050", "--dev", "eth0", "--dev", "eth1"}},
 		{name: "relay ID above range", args: []string{"--id", "100", "--port", "30050", "--dev", "eth0", "--dev", "eth1"}},
+		{name: "zero loop detection window", args: []string{"--id", "1", "--loop-window", "0s", "--port", "30050", "--dev", "eth0", "--dev", "eth1"}},
 		{name: "port below range", args: []string{"--id", "1", "--port", "0", "--dev", "eth0", "--dev", "eth1"}},
 		{name: "port above range", args: []string{"--id", "1", "--port", "65536", "--dev", "eth0", "--dev", "eth1"}},
 		{name: "duplicate interfaces", args: []string{"--id", "1", "--port", "30050", "--dev", "eth0", "--dev", "eth0"}},
@@ -154,7 +162,8 @@ func TestParseEnvironmentAllowsOptionalSettingsToBeOmitted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parseEnvironment() error = %v", err)
 	}
-	if got.debug || len(got.multicast) != 0 || got.spoofSource.IsValid() || got.targetOverride.IsValid() {
+	if got.debug || len(got.multicast) != 0 || got.spoofSource.IsValid() || got.targetOverride.IsValid() ||
+		got.loopWindow != defaultLoopWindow || got.legacyTTL {
 		t.Errorf("optional configuration = %#v, want zero-value options", got)
 	}
 }
@@ -189,6 +198,20 @@ func TestParseEnvironmentRejectsInvalidConfiguration(t *testing.T) {
 				"MULTICAST_GROUP": "192.0.2.10",
 			},
 		},
+		{
+			name: "invalid loop window",
+			environment: map[string]string{
+				"RELAY_ID": "1", "BROADCAST_PORT": "30050", "INTERFACES": "eth0,eth0.100",
+				"LOOP_DETECTION_WINDOW": "0s",
+			},
+		},
+		{
+			name: "invalid legacy TTL setting",
+			environment: map[string]string{
+				"RELAY_ID": "1", "BROADCAST_PORT": "30050", "INTERFACES": "eth0,eth0.100",
+				"LEGACY_TTL_DETECTION": "sometimes",
+			},
+		},
 	}
 
 	for _, test := range tests {
@@ -215,6 +238,7 @@ func TestParseEnvironmentSupportsMultiplePorts(t *testing.T) {
 		port:       30050,
 		ports:      []int{30050, 32410, 32412, 32413, 32414},
 		interfaces: []string{"eth0", "eth0.100"},
+		loopWindow: defaultLoopWindow,
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("parseEnvironment() = %#v, want %#v", got, want)
