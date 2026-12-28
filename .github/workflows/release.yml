@@ -279,6 +279,7 @@ jobs:
               fi
               git tag -d "$release_tag"
               sleep 2
+              continue
             fi
             printf '%s\n' "$outputs" >> "$GITHUB_OUTPUT"
             exit 0
