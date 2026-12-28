@@ -183,6 +183,11 @@ func forward(logger *slog.Logger, cfg config, packet receivedPacket, states []in
 			logger.Warn("dropping packet that could not be built", "egress_interface", iface.Name, "error", err.Error())
 			return
 		}
+		if iface.MTU > 0 && len(outbound.datagram) > iface.MTU {
+			logger.Warn("dropping packet larger than egress MTU", "egress_interface", iface.Name,
+				"packet_size", len(outbound.datagram), "mtu", iface.MTU)
+			continue
+		}
 		err = sendPacket(output.fd, outbound.datagram, outbound.destination)
 		if err != nil {
 			logger.Error("failed to send packet", "egress_interface", iface.Name, "error", err.Error())
