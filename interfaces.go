@@ -157,6 +157,7 @@ func openReceiver(cfg config, states []interfaceState) (int, error) {
 		{syscall.SOL_SOCKET, syscall.SO_BROADCAST, 1},
 		{syscall.IPPROTO_IP, ipReceiveTTL, 1},
 		{syscall.IPPROTO_IP, ipPacketInfo, 1},
+		{syscall.IPPROTO_IP, ipReceiveTOS, 1},
 	} {
 		if err := syscall.SetsockoptInt(fd, option.level, option.name, option.value); err != nil {
 			return closeOnError(err)

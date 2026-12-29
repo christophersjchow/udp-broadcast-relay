@@ -73,6 +73,7 @@ func runWithRuntime(ctx context.Context, cfg config, logger *slog.Logger, runtim
 	currentReady := false
 	applied := false
 	nextPoll := time.Time{}
+	tracker := newPacketTracker(cfg.loopWindow)
 	defer func() {
 		closePortReceivers(runtime, receivers)
 		runtime.closeSenders(senders)
@@ -197,7 +198,7 @@ func runWithRuntime(ctx context.Context, cfg config, logger *slog.Logger, runtim
 			if applied && currentReady {
 				receiverConfig := cfg
 				receiverConfig.port = receiver.port
-				forward(logger, receiverConfig, packet, current, senders, runtime.sendPacket)
+				forward(logger, receiverConfig, packet, current, senders, tracker, runtime.now(), runtime.sendPacket)
 			}
 			if refreshed {
 				break

@@ -19,12 +19,15 @@ const (
 	ipHeaderLength        = 20
 	udpHeaderLength       = 8
 	ttlIDOffset           = 64
+	defaultLoopWindow     = 2 * time.Second
 
 	// Linux IPv4 socket options and ancillary message types.
 	ipHeaderIncluded = 3
 	ipPacketInfo     = 8
 	ipReceiveTTL     = 12
 	ipTTLMessage     = 2
+	ipReceiveTOS     = 13
+	ipTOSMessage     = 1
 	soBindToDevice   = 25
 	soReusePort      = 15
 )
@@ -52,6 +55,8 @@ type config struct {
 	multicast      []netip.Addr
 	spoofSource    netip.Addr
 	targetOverride netip.Addr
+	loopWindow     time.Duration
+	legacyTTL      bool
 	debug          bool
 }
 
@@ -71,7 +76,9 @@ func parseConfig(args []string) (config, error) {
 	var spoof, target string
 	flags := flag.NewFlagSet("udp-broadcast-relay", flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
-	flags.IntVar(&cfg.relayID, "id", 0, "relay ID (1-99), used for loop prevention")
+	flags.IntVar(&cfg.relayID, "id", 0, "relay ID (1-99), used by legacy TTL detection")
+	flags.DurationVar(&cfg.loopWindow, "loop-window", defaultLoopWindow, "recent-packet loop detection window")
+	flags.BoolVar(&cfg.legacyTTL, "legacy-ttl-detection", false, "also drop packets with this relay's legacy TTL")
 	flags.Var(&ports, "port", "UDP port to relay; may be repeated")
 	flags.Var(&devices, "dev", "interface to relay on; may be repeated")
 	flags.Var(&groups, "multicast", "IPv4 multicast group to join; may be repeated")
@@ -86,6 +93,9 @@ func parseConfig(args []string) (config, error) {
 	}
 	if cfg.relayID < 1 || cfg.relayID > 99 {
 		return cfg, fmt.Errorf("relay ID must be between 1 and 99")
+	}
+	if cfg.loopWindow <= 0 {
+		return cfg, fmt.Errorf("loop detection window must be positive")
 	}
 	if len(ports) == 0 {
 		return cfg, fmt.Errorf("at least one --port is required")
@@ -177,6 +187,18 @@ func parseEnvironment(environment map[string]string) (config, error) {
 	}
 
 	args := []string{"--id", strconv.Itoa(relayID)}
+	if window := strings.TrimSpace(environment["LOOP_DETECTION_WINDOW"]); window != "" {
+		args = append(args, "--loop-window", window)
+	}
+	if legacyTTL, exists := environment["LEGACY_TTL_DETECTION"]; exists {
+		enabled, err := strconv.ParseBool(strings.TrimSpace(legacyTTL))
+		if err != nil {
+			return config{}, fmt.Errorf("LEGACY_TTL_DETECTION must be a boolean: %w", err)
+		}
+		if enabled {
+			args = append(args, "--legacy-ttl-detection")
+		}
+	}
 	appendDecimalPort := func(value string) error {
 		port, err := strconv.Atoi(strings.TrimSpace(value))
 		if err != nil {

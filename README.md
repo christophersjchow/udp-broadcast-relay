@@ -34,12 +34,12 @@ services:
 ```
 
 Set `INTERFACES` to the host interface names between which packets should be
-relayed. Separate multiple names with commas. Use a unique `RELAY_ID` between
-1 and 99 for relays sharing a network. Set `BROADCAST_PORTS` to a comma-separated
-list of UDP ports; the relay opens one receiver for each port. `BROADCAST_PORT`
-remains available for single-port configurations, and the command-line `--port`
-option can be repeated. Set `DEBUG` to `true` to include packet-level details in
-the logs.
+relayed. Separate multiple names with commas. `RELAY_ID` must be between 1 and
+99; use a unique value on each relay only if legacy TTL detection is enabled.
+Set `BROADCAST_PORTS` to a comma-separated list of UDP ports; the relay opens
+one receiver for each port. `BROADCAST_PORT` remains available for single-port
+configurations, and the command-line `--port` option can be repeated. Set
+`DEBUG` to `true` to include packet-level details in the logs.
 
 Optional `MULTICAST_GROUP`, `SPOOF_SOURCE`, and `TARGET_OVERRIDE` settings
 are available for networks that need custom multicast or packet addressing.
@@ -111,6 +111,24 @@ ip -4 address show
 
 The logs include interface indexes and addresses. After a link or address
 change, look for the updated interface state and the `relay ready` message.
+Loop prevention tracks the last 4,096 forwarded UDP payloads and their
+destination ports for two seconds. The window can be changed with
+`LOOP_DETECTION_WINDOW` (for example, `5s`) or `--loop-window`. Packet source
+and destination addresses, source port, DSCP/ECN, and TTL are not part of the
+tracking key, so address or QoS rewrites do not change a match. The incoming
+DSCP/ECN value is preserved when forwarding.
+
+When the tracking cache is full, new packets are dropped with a warning until
+entries expire. Identical legitimate payloads sent to the same UDP port within
+the window may also be suppressed. Tracking cannot prevent loops if a returning
+packet arrives after the window or its payload changes. All participating
+relays must be upgraded together; this tracking method is not interoperable
+with the previous DS-field marker. Exact legacy TTL detection is disabled by
+default because it can mistake ordinary packets for relay echoes. Enable the
+ambiguous fallback only when needed with `LEGACY_TTL_DETECTION=true` or
+`--legacy-ttl-detection`; it does not support router-decremented TTLs.
+Recognizable packets using the previous DS-field marker take precedence over
+the fallback.
 Packets whose IPv4 size exceeds an egress interface's MTU are dropped with a
 warning; reduce discovery packet size or configure a suitable MTU if this occurs.
 

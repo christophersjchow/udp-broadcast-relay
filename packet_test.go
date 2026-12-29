@@ -8,13 +8,14 @@ import (
 	"testing"
 )
 
-func TestMakeIPv4UDPEncodesRelayDatagram(t *testing.T) {
+func TestMakeIPv4UDPEncodesDatagramAndPreservesDSField(t *testing.T) {
 	got, err := makeIPv4UDP(
 		netip.MustParseAddr("192.0.2.1"),
 		netip.MustParseAddr("192.0.2.255"),
 		40000,
 		30050,
 		65,
+		0xb8,
 		[]byte{0xde, 0xad, 0xbe, 0xef},
 	)
 	if err != nil {
@@ -22,9 +23,9 @@ func TestMakeIPv4UDPEncodesRelayDatagram(t *testing.T) {
 	}
 
 	// Known IPv4/UDP encoding for the values above; the IPv4 header checksum
-	// is 0xe298, and a zero UDP checksum is valid for IPv4.
+	// is 0xe1e0, and a zero UDP checksum is valid for IPv4.
 	want := []byte{
-		0x45, 0x00, 0x00, 0x20, 0x12, 0x34, 0x00, 0x00, 0x41, 0x11, 0xe2, 0x98,
+		0x45, 0xb8, 0x00, 0x20, 0x12, 0x34, 0x00, 0x00, 0x41, 0x11, 0xe1, 0xe0,
 		192, 0, 2, 1, 192, 0, 2, 255,
 		0x9c, 0x40, 0x75, 0x62, 0x00, 0x0c, 0x00, 0x00,
 		0xde, 0xad, 0xbe, 0xef,
@@ -59,7 +60,8 @@ func TestMakeIPv4UDPRejectsInvalidInput(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if _, err := makeIPv4UDP(test.source, test.destination, test.sourcePort, test.destPort, test.ttl, test.payload); err == nil {
+			if _, err := makeIPv4UDP(test.source, test.destination, test.sourcePort, test.destPort,
+				test.ttl, 0xb8, test.payload); err == nil {
 				t.Fatal("makeIPv4UDP() succeeded for invalid input")
 			}
 		})
@@ -69,22 +71,13 @@ func TestMakeIPv4UDPRejectsInvalidInput(t *testing.T) {
 func TestMakeIPv4UDAcceptsMaximumPayload(t *testing.T) {
 	got, err := makeIPv4UDP(
 		netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("192.0.2.255"),
-		1, 2, 64, make([]byte, maxUDPPayload),
+		1, 2, 64, 0xb8, make([]byte, maxUDPPayload),
 	)
 	if err != nil {
 		t.Fatalf("makeIPv4UDP() error = %v", err)
 	}
 	if len(got) != 65535 {
 		t.Errorf("packet length = %d, want 65535", len(got))
-	}
-}
-
-func TestRelayEchoIsIdentifiedByRelayIDAndTTL(t *testing.T) {
-	if !isRelayEcho(receivedPacket{ttl: 65}, 1) {
-		t.Fatal("packet with this relay's TTL was not identified as an echo")
-	}
-	if isRelayEcho(receivedPacket{ttl: 66}, 1) {
-		t.Fatal("packet with a different relay TTL was identified as an echo")
 	}
 }
 
