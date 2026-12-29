@@ -130,6 +130,11 @@ func sendPacket(fd int, datagram []byte, destination netip.Addr) error {
 	return syscall.Sendto(fd, datagram, 0, &syscall.SockaddrInet4{Addr: destination.As4()})
 }
 
+func hasLegacyRelayMarker(tos int) bool {
+	relayID := tos & 0x7f
+	return tos&0x80 != 0 && relayID >= 1 && relayID <= 99
+}
+
 func buildForwardedPacket(cfg config, packet receivedPacket, from, output interfaceState) (outboundPacket, error) {
 	source := packet.source
 	sourcePort := packet.sourcePort
@@ -168,7 +173,7 @@ func buildForwardedPacket(cfg config, packet receivedPacket, from, output interf
 
 func forward(logger *slog.Logger, cfg config, packet receivedPacket, states []interfaceState, senders []sender,
 	tracker *packetTracker, now time.Time, sendPacket func(int, []byte, netip.Addr) error) {
-	if cfg.legacyTTL && packet.ttl == cfg.relayID+ttlIDOffset {
+	if cfg.legacyTTL && !hasLegacyRelayMarker(packet.tos) && packet.ttl == cfg.relayID+ttlIDOffset {
 		logger.Debug("relay echo ignored", "source_ip", packet.source.String(), "source_port", packet.sourcePort)
 		return
 	}

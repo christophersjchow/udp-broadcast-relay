@@ -106,7 +106,25 @@ func TestForwardPreservesQoSAndLegacyTTLIsOptIn(t *testing.T) {
 	forward(slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)),
 		config{relayID: 1, port: 30050, legacyTTL: true},
 		packet, states, []sender{{iface: states[1], fd: 4}}, newPacketTracker(defaultLoopWindow), now, send)
+	if sends != 1 {
+		t.Errorf("legacy TTL mode sends = %d, want marker-bearing packet forwarded", sends)
+	}
+
+	packet.tos = 0x82
+	sends = 0
+	forward(slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)),
+		config{relayID: 1, port: 30050, legacyTTL: true},
+		packet, states, []sender{{iface: states[1], fd: 4}}, newPacketTracker(defaultLoopWindow), now, send)
+	if sends != 1 {
+		t.Errorf("legacy TTL mode sends = %d, want packet marked by another relay forwarded", sends)
+	}
+
+	packet.tos = 0
+	sends = 0
+	forward(slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)),
+		config{relayID: 1, port: 30050, legacyTTL: true},
+		packet, states, []sender{{iface: states[1], fd: 4}}, newPacketTracker(defaultLoopWindow), now, send)
 	if sends != 0 {
-		t.Errorf("legacy TTL mode sends = %d, want exact-TTL packet suppressed", sends)
+		t.Errorf("legacy TTL mode sends = %d, want unmarked exact-TTL packet suppressed", sends)
 	}
 }

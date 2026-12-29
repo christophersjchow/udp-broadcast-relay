@@ -127,6 +127,8 @@ with the previous DS-field marker. Exact legacy TTL detection is disabled by
 default because it can mistake ordinary packets for relay echoes. Enable the
 ambiguous fallback only when needed with `LEGACY_TTL_DETECTION=true` or
 `--legacy-ttl-detection`; it does not support router-decremented TTLs.
+Recognizable packets using the previous DS-field marker take precedence over
+the fallback.
 Packets whose IPv4 size exceeds an egress interface's MTU are dropped with a
 warning; reduce discovery packet size or configure a suitable MTU if this occurs.
 
