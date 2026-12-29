@@ -35,6 +35,27 @@ func TestPacketTrackerKeysOnPortAndPayloadAndExpires(t *testing.T) {
 	}
 }
 
+func TestPacketTrackerExpiresOnlyDueEntries(t *testing.T) {
+	now := time.Unix(1, 0)
+	tracker := newPacketTracker(time.Second)
+	tracker.remember(30050, []byte("first"), now)
+	tracker.remember(30050, []byte("second"), now.Add(time.Millisecond))
+	tracker.remember(30050, []byte("first"), now.Add(2*time.Millisecond))
+
+	if seen, _ := tracker.seenOrFull(30050, []byte("second"), now.Add(time.Second)); !seen {
+		t.Error("unexpired packet was removed with an expired one")
+	}
+	if len(tracker.entries) != 1 || len(tracker.expirations) != 1 {
+		t.Errorf("entries/expirations = %d/%d, want 1/1", len(tracker.entries), len(tracker.expirations))
+	}
+	if seen, _ := tracker.seenOrFull(30050, []byte("second"), now.Add(time.Second+time.Millisecond)); seen {
+		t.Error("packet at expiry was still tracked")
+	}
+	if len(tracker.entries) != 0 || len(tracker.expirations) != 0 {
+		t.Errorf("entries/expirations = %d/%d, want 0/0", len(tracker.entries), len(tracker.expirations))
+	}
+}
+
 func TestPacketTrackerSaturationDropsNewPacket(t *testing.T) {
 	now := time.Unix(1, 0)
 	tracker := newPacketTracker(time.Second)

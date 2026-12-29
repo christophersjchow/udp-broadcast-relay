@@ -12,17 +12,24 @@ const packetTrackerCapacity = 4096
 
 type packetFingerprint [sha256.Size]byte
 
+type trackedPacket struct {
+	fingerprint packetFingerprint
+	expiration  time.Time
+}
+
 type packetTracker struct {
 	window   time.Duration
 	capacity int
-	entries  map[packetFingerprint]time.Time
+	entries  map[packetFingerprint]struct{}
+	// The window is fixed, so insertion order is also expiration order.
+	expirations []trackedPacket
 }
 
 func newPacketTracker(window time.Duration) *packetTracker {
 	return &packetTracker{
 		window:   window,
 		capacity: packetTrackerCapacity,
-		entries:  make(map[packetFingerprint]time.Time, packetTrackerCapacity),
+		entries:  make(map[packetFingerprint]struct{}, packetTrackerCapacity),
 	}
 }
 
@@ -38,10 +45,9 @@ func fingerprintPacket(port int, payload []byte) packetFingerprint {
 }
 
 func (tracker *packetTracker) purgeExpired(now time.Time) {
-	for fingerprint, expiration := range tracker.entries {
-		if !now.Before(expiration) {
-			delete(tracker.entries, fingerprint)
-		}
+	for len(tracker.expirations) > 0 && !now.Before(tracker.expirations[0].expiration) {
+		delete(tracker.entries, tracker.expirations[0].fingerprint)
+		tracker.expirations = tracker.expirations[1:]
 	}
 }
 
@@ -54,5 +60,10 @@ func (tracker *packetTracker) seenOrFull(port int, payload []byte, now time.Time
 }
 
 func (tracker *packetTracker) remember(port int, payload []byte, now time.Time) {
-	tracker.entries[fingerprintPacket(port, payload)] = now.Add(tracker.window)
+	fingerprint := fingerprintPacket(port, payload)
+	if _, exists := tracker.entries[fingerprint]; exists {
+		return
+	}
+	tracker.entries[fingerprint] = struct{}{}
+	tracker.expirations = append(tracker.expirations, trackedPacket{fingerprint, now.Add(tracker.window)})
 }
